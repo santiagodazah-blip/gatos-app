@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fff4e6">
+<title>Comida de los gatos</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: linear-gradient(160deg, #fff4e6, #ffe3cc);
+    min-height: 100vh;
+    color: #4a3426;
+    display: flex;
+    justify-content: center;
+    padding: calc(var(--safe-area-inset-top, 0px) + 24px) 16px calc(var(--safe-area-inset-bottom, 0px) + 40px);
+  }
+  .app { width: 100%; max-width: 420px; }
+  h1 { text-align: center; font-size: 1.5rem; margin-bottom: 4px; }
+  .sub { text-align: center; opacity: .7; margin-bottom: 20px; font-size: .95rem; }
+  .card {
+    background: #fff;
+    border-radius: 24px;
+    padding: 24px;
+    box-shadow: 0 10px 30px rgba(120, 70, 30, .12);
+    text-align: center;
+    margin-bottom: 20px;
+  }
+  .label { font-size: .85rem; text-transform: uppercase; letter-spacing: .08em; opacity: .6; }
+  .ago { font-size: 2.2rem; font-weight: 700; margin: 8px 0 4px; color: #e8772e; }
+  .when { font-size: 1rem; opacity: .75; }
+  button.feed {
+    width: 100%;
+    border: none;
+    border-radius: 24px;
+    padding: 26px 16px;
+    font-size: 1.4rem;
+    font-weight: 700;
+    color: #fff;
+    background: linear-gradient(135deg, #ff9a4d, #e8772e);
+    box-shadow: 0 10px 24px rgba(232, 119, 46, .4);
+    cursor: pointer;
+    transition: transform .1s;
+    margin-bottom: 12px;
+  }
+  button.feed:active { transform: scale(.97); }
+  .status {
+    text-align: center;
+    font-size: .88rem;
+    opacity: .85;
+    min-height: 1.3em;
+    margin-bottom: 6px;
+  }
+  .proximos {
+    text-align: center;
+    font-size: .85rem;
+    opacity: .7;
+    min-height: 1.2em;
+    margin-bottom: 20px;
+  }
+  .prueba-tag {
+    display: none;
+    text-align: center;
+    font-size: .8rem;
+    font-weight: 700;
+    color: #b3541a;
+    margin-bottom: 10px;
+  }
+  h2 { font-size: 1.05rem; margin-bottom: 10px; }
+  ul { list-style: none; }
+  li {
+    background: #fff;
+    border-radius: 16px;
+    padding: 14px 16px;
+    margin-bottom: 8px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    box-shadow: 0 4px 12px rgba(120, 70, 30, .08);
+  }
+  li .t { font-weight: 600; }
+  li .d { opacity: .65; font-size: .9rem; }
+  li button {
+    background: none;
+    border: none;
+    font-size: 1.1rem;
+    cursor: pointer;
+    opacity: .5;
+    padding: 6px 10px;
+  }
+  .empty { text-align: center; opacity: .6; padding: 16px; }
+  .link {
+    display: block;
+    margin: 16px auto 0;
+    background: none;
+    border: none;
+    color: #4a3426;
+    opacity: .5;
+    font-size: .85rem;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>🐱 Comida de los gatos</h1>
+  <p class="sub">Para que nunca se te olvide</p>
+
+  <div class="card">
+    <div class="label">Última comida</div>
+    <div class="ago" id="ago">—</div>
+    <div class="when" id="when">Aún no hay registros</div>
+  </div>
+
+  <button class="feed" id="feed">🍽️ Les di comida</button>
+  <div class="prueba-tag" id="pruebaTag">MODO PRUEBA: avisos a 1 y 2 minutos</div>
+  <div class="status" id="status"></div>
+  <div class="proximos" id="proximos"></div>
+
+  <h2>Historial</h2>
+  <ul id="list"></ul>
+  <button class="link" id="clear">Borrar todo el historial</button>
+  <button class="link" id="prueba">Cambiar modo prueba</button>
+</div>
+
+<script>
+  // ===== CONFIGURACIÓN =====
+  const HORAS_PRIMER_AVISO = 12;     // primer recordatorio
+  const HORAS_SEGUNDO_AVISO = 14;    // recordatorio de respaldo
+  const CANAL = 'comida';            // canal de notificaciones de Android
+  // ============================
+
+  const KEY = 'registroGatos';
+  const KEY_AVISOS = 'avisosGatos';
+  const KEY_PRUEBA = 'modoPruebaGatos';
+  let registros = JSON.parse(localStorage.getItem(KEY) || '[]');
+  let modoPrueba = localStorage.getItem(KEY_PRUEBA) === '1';
+
+  const CAP = window.Capacitor;
+  const esApp = !!(CAP && typeof CAP.nativePromise === 'function' &&
+                   typeof CAP.isNativePlatform === 'function' && CAP.isNativePlatform());
+  const nativo = (metodo, opciones) => CAP.nativePromise('LocalNotifications', metodo, opciones || {});
+
+  const $ago = document.getElementById('ago');
+  const $when = document.getElementById('when');
+  const $list = document.getElementById('list');
+  const $status = document.getElementById('status');
+  const $proximos = document.getElementById('proximos');
+  const $pruebaTag = document.getElementById('pruebaTag');
+
+  function guardar() { localStorage.setItem(KEY, JSON.stringify(registros)); }
+
+  function hora(ts) {
+    return new Date(ts).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' });
+  }
+  function fecha(ts) {
+    const d = new Date(ts);
+    const hoy = new Date();
+    const ayer = new Date(); ayer.setDate(hoy.getDate() - 1);
+    if (d.toDateString() === hoy.toDateString()) return 'Hoy';
+    if (d.toDateString() === ayer.toDateString()) return 'Ayer';
+    return d.toLocaleDateString('es-CO', { weekday: 'short', day: 'numeric', month: 'short' });
+  }
+  function hace(ts) {
+    const min = Math.floor((Date.now() - ts) / 60000);
+    if (min < 1) return 'Hace un momento';
+    if (min < 60) return 'Hace ' + min + ' min';
+    const h = Math.floor(min / 60);
+    const m = min % 60;
+    if (h < 24) return 'Hace ' + h + ' h' + (m ? ' ' + m + ' min' : '');
+    const dias = Math.floor(h / 24);
+    return 'Hace ' + dias + (dias === 1 ? ' día' : ' días');
+  }
+  function mensajeDeError(e) {
+    return (e && e.message) ? e.message : String(e);
+  }
+
+  function pintarProximos() {
+    let avisos = null;
+    try { avisos = JSON.parse(localStorage.getItem(KEY_AVISOS) || 'null'); } catch (e) {}
+    if (avisos && avisos.t2 > Date.now()) {
+      $proximos.textContent = 'Avisos programados: ' + hora(avisos.t1) + ' y ' + hora(avisos.t2);
+    } else {
+      $proximos.textContent = '';
+    }
+    $pruebaTag.style.display = modoPrueba ? 'block' : 'none';
+  }
+
+  function pintar() {
+    if (registros.length === 0) {
+      $ago.textContent = '—';
+      $when.textContent = 'Aún no hay registros';
+      $list.innerHTML = '<div class="empty">Todavía no has registrado nada</div>';
+      return;
+    }
+    const ultimo = registros[0];
+    $ago.textContent = hace(ultimo);
+    $when.textContent = fecha(ultimo) + ' a las ' + hora(ultimo);
+    $list.innerHTML = '';
+    registros.forEach((ts, i) => {
+      const li = document.createElement('li');
+      li.innerHTML = '<div><div class="t">' + hora(ts) + '</div><div class="d">' + fecha(ts) + '</div></div>';
+      const b = document.createElement('button');
+      b.textContent = '✕';
+      b.onclick = () => {
+        if (confirm('¿Borrar este registro?')) {
+          registros.splice(i, 1);
+          guardar();
+          pintar();
+        }
+      };
+      li.appendChild(b);
+      $list.appendChild(li);
+    });
+  }
+
+  // ----- Avisos locales: los programa el propio teléfono, sin internet -----
+  async function programarAvisos() {
+    if (!esApp) {
+      $status.textContent = 'Los avisos solo funcionan dentro de la app de Android.';
+      return;
+    }
+    $status.textContent = 'Programando avisos...';
+    try {
+      await nativo('createChannel', {
+        id: CANAL,
+        name: 'Recordatorios de comida',
+        description: 'Avisos para darles comida a los gatos',
+        importance: 5,
+        visibility: 1,
+        vibration: true
+      });
+
+      let permiso = await nativo('checkPermissions');
+      if (permiso.display !== 'granted') permiso = await nativo('requestPermissions');
+      if (permiso.display !== 'granted') {
+        throw new Error('falta el permiso de notificaciones; actívalo en los ajustes del teléfono para esta app');
+      }
+
+      const retraso1 = modoPrueba ? 60000 : HORAS_PRIMER_AVISO * 3600000;
+      const retraso2 = modoPrueba ? 120000 : HORAS_SEGUNDO_AVISO * 3600000;
+      const t1 = Date.now() + retraso1;
+      const t2 = Date.now() + retraso2;
+
+      await nativo('cancel', { notifications: [{ id: 1 }, { id: 2 }] });
+      const resultado = await nativo('schedule', {
+        notifications: [
+          {
+            id: 1,
+            title: 'Hora de darles comida',
+            body: 'Ya pasaron ' + HORAS_PRIMER_AVISO + ' horas desde la última comida.',
+            channelId: CANAL,
+            schedule: { at: new Date(t1).toISOString(), allowWhileIdle: true }
+          },
+          {
+            id: 2,
+            title: '¿Ya les diste comida?',
+            body: 'Pasaron ' + HORAS_SEGUNDO_AVISO + ' horas y no has registrado comida.',
+            channelId: CANAL,
+            schedule: { at: new Date(t2).toISOString(), allowWhileIdle: true }
+          }
+        ]
+      });
+
+      const pendientes = await nativo('getPending');
+      const cuantos = (pendientes && pendientes.notifications) ? pendientes.notifications.length : 0;
+      if (cuantos < 2) {
+        throw new Error('el teléfono solo guardó ' + cuantos + ' de 2 avisos');
+      }
+
+      localStorage.setItem(KEY_AVISOS, JSON.stringify({ t1: t1, t2: t2 }));
+      pintarProximos();
+      if (resultado && resultado.warning) {
+        $status.textContent = 'Avisos listos, pero pueden retrasarse unos minutos. Activa "Alarmas y recordatorios" para esta app en los ajustes.';
+      } else {
+        $status.textContent = 'Avisos listos ✓';
+      }
+    } catch (e) {
+      $status.textContent = 'No se pudieron programar los avisos: ' + mensajeDeError(e);
+    }
+  }
+
+  async function cancelarAvisos() {
+    localStorage.removeItem(KEY_AVISOS);
+    pintarProximos();
+    if (!esApp) return;
+    try { await nativo('cancel', { notifications: [{ id: 1 }, { id: 2 }] }); } catch (e) {}
+  }
+
+  document.getElementById('feed').onclick = () => {
+    registros.unshift(Date.now());
+    guardar();
+    pintar();
+    if (navigator.vibrate) navigator.vibrate(60);
+    programarAvisos();
+  };
+
+  document.getElementById('clear').onclick = () => {
+    if (confirm('¿Seguro que quieres borrar todo el historial?')) {
+      registros = [];
+      guardar();
+      pintar();
+      $status.textContent = '';
+      cancelarAvisos();
+    }
+  };
+
+  document.getElementById('prueba').onclick = () => {
+    modoPrueba = !modoPrueba;
+    localStorage.setItem(KEY_PRUEBA, modoPrueba ? '1' : '0');
+    pintarProximos();
+    $status.textContent = modoPrueba
+      ? 'Modo prueba activado: al tocar el botón, los avisos suenan en 1 y 2 minutos.'
+      : 'Modo prueba apagado: los avisos vuelven a 12 y 14 horas.';
+  };
+
+  if (!esApp) {
+    $status.textContent = 'Estás en el navegador: aquí se registra la comida, pero los avisos solo funcionan en la app.';
+  }
+  pintar();
+  pintarProximos();
+  setInterval(pintar, 30000);
+</script>
+</body>
+</html>
